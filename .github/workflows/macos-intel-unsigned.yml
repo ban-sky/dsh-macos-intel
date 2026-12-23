@@ -4,14 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/macos-intel-unsigned.yml'
-      - 'apps/desktop/**'
-      - 'packages/**'
-      - 'scripts/**'
-      - 'patches/**'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
 
 permissions:
   contents: read
