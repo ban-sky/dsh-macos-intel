@@ -47,6 +47,71 @@ jobs:
       - name: Build unsigned macOS x64 DMG
         run: pnpm run package:desktop:mac:x64:unsigned --build-version "$DESKTOP_BUILD_VERSION"
 
+      - name: Publish build failure details
+        # Anonymous viewers can read annotations and the step summary even though job logs require sign-in.
+        if: failure()
+        shell: bash
+        run: |
+          set -u
+          runs_dir=apps/desktop/.desktop-build/packaging-runs
+          latest=$(ls -td "$runs_dir"/*/ 2>/dev/null | head -n 1 || true)
+          echo "latest packaging run: ${latest:-<none>}"
+          {
+            echo '## macOS Intel unsigned build failed'
+            echo '```text'
+            sw_vers
+            echo '--- df'
+            df -h /
+            echo '--- sizes'
+            du -sh . apps/desktop/.desktop-build 2>/dev/null || true
+            echo "latest packaging run: ${latest:-<none>}"
+            if [ -n "$latest" ]; then
+              echo '--- result.json'
+              cat "${latest}result.json" 2>/dev/null || true
+              echo '--- events.jsonl (tail)'
+              tail -n 20 "${latest}events.jsonl" 2>/dev/null || true
+              echo '--- stderr.log (tail)'
+              tail -n 100 "${latest}stderr.log" 2>/dev/null || true
+              echo '--- stdout.log (tail)'
+              tail -n 100 "${latest}stdout.log" 2>/dev/null || true
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          LATEST="${latest:-}" node <<'NODE'
+          const fs = require('node:fs')
+          const path = require('node:path')
+          const { execFileSync } = require('node:child_process')
+          const latest = process.env.LATEST ?? ''
+          const escape = (text) => text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+          const annotate = (title, text) => {
+            const value = escape(text)
+            if (value !== '') process.stdout.write(`::error title=${title}::${value.slice(-950)}\n`)
+          }
+          const read = (name) => {
+            if (latest === '') return ''
+            const file = path.join(latest, name)
+            return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+          }
+          let disk = ''
+          try { disk = execFileSync('df', ['-h', '/'], { encoding: 'utf8' }).trim() } catch { /* best effort */ }
+          const stderr = read('stderr.log')
+          const stdout = read('stdout.log')
+          const result = read('result.json')
+          const events = read('events.jsonl').trim().split('\n').slice(-3).join('\n')
+          annotate('packaging%20info', [
+            `latest packaging run: ${latest || '<none>'}`,
+            disk,
+            result.trim(),
+            events,
+          ].filter(Boolean).join('\n'))
+          const slices = [
+            ...(stderr.trim() === '' ? [] : [['stderr', stderr.slice(-4000)]]),
+            ...(stdout.trim() === '' ? [] : [['stdout', stdout.slice(-4000)]]),
+          ]
+          const chunks = slices.flatMap(([name, text]) => (text.match(/[\s\S]{1,850}/g) ?? []).map(chunk => [name, chunk]))
+          for (const [name, chunk] of chunks.slice(-9)) annotate(`packaging%20${name}`, chunk)
+          NODE
+
       - name: List built artifacts
         run: |
           find apps/desktop/.desktop-build/targets/mac-x64 -maxdepth 2 -type f -print || true
