@@ -43,3 +43,5 @@ The resulting installer is uploaded as the workflow artifact
 Replace the source tree with a newer `dsh-v*` tag and update the
 `DESKTOP_BUILD_VERSION` value and the version mentioned above. The same
 workflow can then be used to rebuild.
+
+<!-- workflow trigger: 2026-12-23T14:45:16Z -->
