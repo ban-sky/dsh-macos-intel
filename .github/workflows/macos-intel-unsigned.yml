@@ -1,0 +1,80 @@
+name: Build macOS Intel (x64) Desktop · unsigned
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/macos-intel-unsigned.yml'
+      - 'apps/desktop/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - 'patches/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-intel-desktop
+  cancel-in-progress: false
+
+env:
+  # Version names the DMG and update metadata. It is the dsh product version in this snapshot.
+  DESKTOP_BUILD_VERSION: '0.3.0-rc.5'
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  build:
+    # GitHub-hosted Intel runner: the upstream workflow needs a self-hosted Intel runner / Rosetta.
+    runs-on: macos-15-intel
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v5.0.0
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24.22.3'
+          cache: pnpm
+
+      - name: Report host and architecture
+        run: |
+          sw_vers
+          uname -m
+          node --version
+          pnpm --version
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build unsigned macOS x64 DMG
+        run: pnpm run package:desktop:mac:x64:unsigned --build-version "$DESKTOP_BUILD_VERSION"
+
+      - name: List built artifacts
+        run: |
+          find apps/desktop/.desktop-build/targets/mac-x64 -maxdepth 2 -type f -print || true
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: deepseek-harness-${{ env.DESKTOP_BUILD_VERSION }}-mac-x64-unsigned
+          path: apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+          # The DMG is already compressed; avoid recompressing it in the artifact ZIP.
+          compression-level: 0
+
+      - name: Upload packaging diagnostics
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: macos-x64-package-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: apps/desktop/.desktop-build/packaging-runs/
+          if-no-files-found: warn
+          retention-days: 7
