@@ -80,3 +80,5 @@ jobs:
           retention-days: 7
 
 # Builds the Intel desktop DMG from release-candidate source.
+
+# Manual runs: workflow_dispatch -> Run workflow -> main.
