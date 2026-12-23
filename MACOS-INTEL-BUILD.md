@@ -35,6 +35,10 @@ The resulting installer is uploaded as the workflow artifact
   automatic updates are omitted.
 - The build does not stage the notarized Computer Use helper. Packaging is
   otherwise the stock `package:desktop:mac:x64:unsigned` flow.
+- The runtime smoke test uses a 300-second Office conversion timeout (with
+  360-second conversion and 600-second operations request deadlines) instead of
+  the 60-second product default. This is a test-only workaround for cold
+  GitHub-hosted Intel runners; the shipped app's timeout is unchanged.
 - The `build-version` is the RC product version `0.3.0-rc.5`; no separate
   release version was chosen or confirmed.
 
@@ -43,5 +47,3 @@ The resulting installer is uploaded as the workflow artifact
 Replace the source tree with a newer `dsh-v*` tag and update the
 `DESKTOP_BUILD_VERSION` value and the version mentioned above. The same
 workflow can then be used to rebuild.
-
-<!-- workflow trigger: 2026-12-23T14:45:16Z -->
