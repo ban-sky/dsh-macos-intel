@@ -78,3 +78,5 @@ jobs:
           path: apps/desktop/.desktop-build/packaging-runs/
           if-no-files-found: warn
           retention-days: 7
+
+# Builds the Intel desktop DMG from release-candidate source.
