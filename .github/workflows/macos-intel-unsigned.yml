@@ -268,5 +268,5 @@ jobs:
           else
             gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "$title" --notes-file "$notes" --latest
           fi
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isLatest,assets \
-            --jq '{url: .url, isLatest: .isLatest, assets: [.assets[].name]}'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \
+            --jq '{url: .url, assets: [.assets[].name]}'
