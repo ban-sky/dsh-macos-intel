@@ -2,8 +2,8 @@
 
 This repository publishes a **macOS Intel (x64) unsigned desktop build** of
 [`deepseek-ai/deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness)
-from its official stable and release-candidate releases. Apple, alpha releases
-are intentionally excluded.
+from its official stable and release-candidate releases. Alpha releases are
+intentionally excluded.
 
 ## What runs automatically
 
