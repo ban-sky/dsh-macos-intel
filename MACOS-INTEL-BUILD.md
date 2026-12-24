@@ -73,7 +73,10 @@ xattr -dr com.apple.quarantine "/Applications/DeepSeek Harness.app"
 The unsigned local build uses the `DSH Local Build` branding, does not stage
 the notarized Computer Use helper, and is not notarized. Its prepared-runtime
 smoke test allows a longer Office conversion timeout on cold GitHub runners;
-the shipped product timeout is unchanged.
+the shipped product timeout is unchanged. In CI, the final packaged-app smoke
+does not repeat Office conversion/operations (the prepared-runtime smoke
+already passed them); it still validates payloads, Host startup, and Office
+skill loading.
 
 ## Maintaining the fork across dsh versions
 
@@ -100,7 +103,8 @@ changes for:
 - writing and verifying `app-update.yml`;
 - re-signing the outer app with the identifier-only designated requirement;
 - the update dialog's visual refinement;
-- the longer prepared-runtime smoke-test timeout.
+- the longer prepared-runtime smoke-test timeout;
+- skipping the duplicate packaged-stage Office smoke in CI.
 
 ## Manual run
 

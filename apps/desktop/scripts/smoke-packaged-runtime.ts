@@ -16,4 +16,6 @@ const { executable, resources } = unpackedDesktopPaths(artifacts, target)
 const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
   resolveDesktopPackageTarget(target))
 if (windows && !values.unsigned) await verifyWindowsCode(dirname(executable))
-await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable, join(resources, 'runtime'), descriptor)
+await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable, join(resources, 'runtime'), descriptor, {
+  skipOffice: process.env.DSH_SKIP_PACKAGED_OFFICE_SMOKE === '1',
+})

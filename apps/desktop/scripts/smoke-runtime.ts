@@ -84,10 +84,12 @@ export function assertOfficeSkillsLoadable(results: ReadonlyArray<{ readonly nam
  * @param runtime - Verified resource descriptor.
  * @param environment - Credential-scrubbed build environment and private native cache.
  * @param resourcesRuntime - Bundled interpreters outside the application archive.
+ * @param options - Optional smoke coverage controls, e.g. skip duplicate Office conversion in a packaged smoke.
  * @returns Resolves after checks and teardown; rejects on a check or teardown failure.
  */
 export async function smokeDesktopRuntime(
   root: string, node: string, runtime: DesktopRuntimeDescriptor, environment: NodeJS.ProcessEnv, resourcesRuntime: string,
+  options: { readonly skipOffice?: boolean } = {},
 ): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), 'dsh-desktop-smoke-'))
   const profile = join(home, 'profiles', 'desktop')
@@ -265,6 +267,10 @@ export function apply(ctx) {
     const loadedSkills = await skills.json() as { name: string; bytes: number }[]
     assertOfficeSkillsLoadable(loadedSkills)
     console.log('desktop runtime: packaged Office skills listed and loaded')
+    if (options.skipOffice === true) {
+      console.log('desktop runtime: Office conversion smoke skipped (already verified during preparation)')
+      return
+    }
     for (const { extension } of inputs) {
       const converted = await requestLocalSmoke(new URL(`/desktop-smoke-office/${extension}`, ready.url), cookie, OFFICE_SMOKE_REQUEST_TIMEOUT_MS)
       if (!converted.ok) throw new Error(`desktop runtime: ${extension} conversion failed: ${await converted.text()}`)

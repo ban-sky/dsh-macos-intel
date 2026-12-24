@@ -69,6 +69,7 @@ jobs:
     timeout-minutes: 360
     env:
       DSH_DESKTOP_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/
+      DSH_SKIP_PACKAGED_OFFICE_SMOKE: '1'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
