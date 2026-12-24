@@ -1,37 +1,85 @@
 name: Build macOS Intel (x64) Desktop · unsigned
 
 on:
+  schedule:
+    - cron: '23 */6 * * *'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'dsh version (x.y.z or x.y.z-rc.N). Blank = latest official stable/rc.'
+        required: false
+        type: string
+      force:
+        description: 'Rebuild even when a complete release already exists'
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: macos-intel-desktop
   cancel-in-progress: false
 
 env:
-  # Version names the DMG and update metadata. It is the dsh product version in this snapshot.
-  DESKTOP_BUILD_VERSION: '0.3.0-rc.5'
   DSH_TELEMETRY_DISABLED: '1'
 
 jobs:
-  build:
-    # GitHub-hosted Intel runner: the upstream workflow needs a self-hosted Intel runner / Rosetta.
-    runs-on: macos-15-intel
-    timeout-minutes: 360
+  sync:
+    name: Resolve dsh release and sync source
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.sync.outputs.version }}
+      release_tag: ${{ steps.sync.outputs.release_tag }}
+      should_build: ${{ steps.sync.outputs.should_build }}
+      commit: ${{ steps.sync.outputs.commit }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+
+      - name: Resolve and sync dsh release
+        id: sync
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          FORCE_BUILD: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          # Keep the fork overlay outside the tree while sync.mjs replaces it.
+          mkdir -p "$RUNNER_TEMP/dsh-overlay"
+          cp -R .github/macos-intel "$RUNNER_TEMP/dsh-overlay/macos-intel"
+          cp .github/workflows/macos-intel-unsigned.yml "$RUNNER_TEMP/dsh-overlay/macos-intel-unsigned.yml"
+          cp MACOS-INTEL-BUILD.md "$RUNNER_TEMP/dsh-overlay/MACOS-INTEL-BUILD.md"
+          node "$RUNNER_TEMP/dsh-overlay/macos-intel/sync.mjs"
+
+  build:
+    name: Build macOS Intel unsigned app
+    needs: sync
+    if: needs.sync.outputs.should_build == 'true'
+    runs-on: macos-15-intel
+    timeout-minutes: 360
+    env:
+      DSH_DESKTOP_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.sync.outputs.commit }}
           persist-credentials: false
 
       - uses: pnpm/action-setup@v5.0.0
 
       - uses: actions/setup-node@v7.0.0
         with:
-          node-version: '24.22.3'
+          node-version: '^24.22.3'
           cache: pnpm
 
       - name: Report host and architecture
@@ -44,8 +92,53 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build unsigned macOS x64 DMG
-        run: pnpm run package:desktop:mac:x64:unsigned --build-version "$DESKTOP_BUILD_VERSION"
+      - name: Build unsigned macOS x64 app
+        run: pnpm run package:desktop:mac:x64:unsigned
+
+      - name: Verify unsigned update code requirement
+        run: |
+          set -euo pipefail
+          app=$(find apps/desktop/.desktop-build/targets/mac-x64 -maxdepth 3 -type d -name '*.app' -print -quit)
+          test -n "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --requirements - "$app" 2>&1 | tee "$RUNNER_TEMP/requirements.txt"
+          grep -Fq 'identifier "com.deepseek.harness"' "$RUNNER_TEMP/requirements.txt"
+          echo "verified identifier-only update requirement"
+
+      - name: Verify update feed metadata
+        run: |
+          set -euo pipefail
+          art=apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts
+          version=$(node -p "require('./package.json').version")
+          test -f "$art/stable-mac.yml"
+          grep -Fq "version: ${version}" "$art/stable-mac.yml"
+          grep -Fq '.zip' "$art/stable-mac.yml"
+          zip=$(find "$art" -maxdepth 1 -name '*.zip' -print -quit)
+          test -n "$zip"
+          entry=$(unzip -Z1 "$zip" | grep -F 'Contents/Resources/app-update.yml' | head -n 1 || true)
+          test -n "$entry"
+          app_update=$(unzip -p "$zip" "$entry")
+          grep -Fq 'provider: generic' <<< "$app_update"
+          grep -Fq 'channel: stable' <<< "$app_update"
+          grep -Fq "releases/latest/download/" <<< "$app_update"
+          echo "verified update metadata for ${version}"
+
+      - name: List built artifacts
+        run: |
+          find apps/desktop/.desktop-build/targets/mac-x64 -maxdepth 2 -type f -print || true
+
+      - name: Upload macOS Intel artifacts
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: macos-intel-${{ needs.sync.outputs.version }}
+          path: |
+            apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.dmg
+            apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.zip
+            apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.blockmap
+            apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.yml
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
       - name: Publish build failure details
         # Anonymous viewers can read annotations and the step summary even though job logs require sign-in.
@@ -55,7 +148,6 @@ jobs:
           set -u
           runs_dir=apps/desktop/.desktop-build/packaging-runs
           latest=$(ls -td "$runs_dir"/*/ 2>/dev/null | head -n 1 || true)
-          echo "latest packaging run: ${latest:-<none>}"
           {
             echo '## macOS Intel unsigned build failed'
             echo '```text'
@@ -112,20 +204,6 @@ jobs:
           for (const [name, chunk] of chunks.slice(-9)) annotate(`packaging%20${name}`, chunk)
           NODE
 
-      - name: List built artifacts
-        run: |
-          find apps/desktop/.desktop-build/targets/mac-x64 -maxdepth 2 -type f -print || true
-
-      - name: Upload DMG
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: deepseek-harness-${{ env.DESKTOP_BUILD_VERSION }}-mac-x64-unsigned
-          path: apps/desktop/.desktop-build/targets/mac-x64/unsigned-artifacts/*.dmg
-          if-no-files-found: error
-          retention-days: 14
-          # The DMG is already compressed; avoid recompressing it in the artifact ZIP.
-          compression-level: 0
-
       - name: Upload packaging diagnostics
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7.0.1
@@ -136,6 +214,58 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-# Builds the Intel desktop DMG from release-candidate source.
+  release:
+    name: Publish unsigned macOS release
+    needs: [sync, build]
+    if: needs.sync.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: macos-intel-${{ needs.sync.outputs.version }}
+          path: dist
 
-# Manual runs: workflow_dispatch -> Run workflow -> main.
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.sync.outputs.version }}
+          TAG: ${{ needs.sync.outputs.release_tag }}
+          COMMIT: ${{ needs.sync.outputs.commit }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          art=dist
+          dmgs=("$art"/*.dmg)
+          zips=("$art"/*.zip)
+          maps=("$art"/*.blockmap)
+          if [ ${#dmgs[@]} -eq 0 ] || [ ${#zips[@]} -eq 0 ] || [ ! -f "$art/stable-mac.yml" ]; then
+            echo '::error::Incomplete macOS artifact set'
+            find "$art" -maxdepth 1 -type f -print || true
+            exit 1
+          fi
+          (cd "$art" && sha256sum *.dmg *.zip > SHA256SUMS.txt)
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "## DeepSeek Harness ${VERSION} · macOS Intel (x64), unsigned"
+            echo
+            echo "版本号来自 DeepSeek Harness 官方包；只跟进官方 stable 与 rc，不跟进 alpha。"
+            echo
+            echo "- 下载 \`.dmg\` 安装。此构建没有 Apple Developer ID，首次打开可能需要在“系统设置 → 隐私与安全性”中允许。"
+            echo "- 应用内更新使用本 Release 的 \`stable-mac.yml\` 和 \`.zip\`；更新地址固定指向本仓库 \`/releases/latest/download/\`。"
+            echo "- 从旧版 unsigned 构建更新到带稳定 designated requirement 的版本，需要先手动安装一次；之后可在应用内更新。"
+            echo
+            echo "官方发布：https://github.com/deepseek-ai/deepseek-harness/releases/tag/${TAG}"
+            echo
+            echo "> 这是 unsigned 分发。更新校验降低的是构建间的替换风险，无法替代 Apple Developer ID 签名与公证；请自行评估安装来源。"
+          } > "$notes"
+          assets=("$art/stable-mac.yml" "${dmgs[@]}" "${zips[@]}" "${maps[@]}" "$art/SHA256SUMS.txt")
+          title="DeepSeek Harness ${VERSION} · macOS Intel (x64) unsigned"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file "$notes" --latest
+          else
+            gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "$title" --notes-file "$notes" --latest
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isLatest,assets \
+            --jq '{url: .url, isLatest: .isLatest, assets: [.assets[].name]}'

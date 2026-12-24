@@ -1,0 +1,216 @@
+diff --git a/apps/desktop/renderer/update-dialog.css b/apps/desktop/renderer/update-dialog.css
+index 583339a238..d3988316ef 100644
+--- a/apps/desktop/renderer/update-dialog.css
++++ b/apps/desktop/renderer/update-dialog.css
+@@ -1,24 +1,24 @@
+ :root {
+   color-scheme: light dark;
+-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
++  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+   background: transparent;
+ }
+ * { box-sizing: border-box; }
+ body { margin: 0; height: 100vh; display: grid; place-items: center; isolation: isolate; background: transparent; color: var(--dsw-alias-label-primary); color-scheme: light; }
+ body[data-ds-dark-theme] { color-scheme: dark; }
+ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--dsw-alias-bg-mask-1); }
+-main { width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 22px 24px 24px; border-radius: 24px; background: var(--dsw-alias-bg-layer-1); box-shadow: none; }
+-body[data-ds-dark-theme] main { box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); }
++main { width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 24px; border-radius: 20px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-prominent); }
+ header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+ main:focus { outline: none; }
+-h1 { margin: 0; min-height: 28px; font-size: 16px; font-weight: 500; line-height: 24px; overflow-wrap: anywhere; }
++h1 { margin: 0; min-height: 28px; font-size: 17px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; text-wrap: balance; }
+ p { margin: 0; font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+-#actions { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; position: sticky; bottom: 0; background: var(--dsw-alias-bg-layer-1); }
+-button { min-height: 44px; padding: 9px 16px; border: 0; border-radius: 12px; font-family: inherit; font-size: 14px; font-weight: 500; line-height: 22px; color: inherit; cursor: pointer; }
++#actions { display: flex; flex-direction: row-reverse; flex-wrap: wrap; justify-content: flex-start; gap: 8px; margin-top: 20px; position: sticky; bottom: 0; background: var(--dsw-alias-bg-layer-1); }
++button { min-height: 44px; padding: 9px 16px; border: 0; border-radius: 12px; font-family: inherit; font-size: 14px; font-weight: 500; line-height: 22px; color: inherit; cursor: pointer; transition: background-color 150ms ease; }
++button:active:not(:disabled) { filter: brightness(0.94); }
+ .primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-inverted); }
+ 
+ .secondary { background: var(--dsw-alias-button-primary-dimmed); color: inherit; }
+-.close { display: grid; place-items: center; flex: none; width: 28px; min-height: 28px; padding: 7px; border-radius: 50%; background: transparent; }
++.close { display: grid; place-items: center; flex: none; width: 32px; min-height: 32px; padding: 9px; border-radius: 50%; background: transparent; }
+ .close::before { content: ""; width: 14px; height: 14px; background: currentColor; mask: url("update-close.svg") center / contain no-repeat; }
+ 
+ button:focus-visible, summary:focus-visible, pre:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: 3px; }
+diff --git a/apps/desktop/scripts/electron-builder-config.mjs b/apps/desktop/scripts/electron-builder-config.mjs
+index 8061e5493e..6044bd5b74 100644
+--- a/apps/desktop/scripts/electron-builder-config.mjs
++++ b/apps/desktop/scripts/electron-builder-config.mjs
+@@ -38,6 +38,7 @@ import {
+   verifyMacOSAppUpdateConfig,
+   writeMacOSAppUpdateConfig,
+ } from './macos-app-update-config.mjs'
++import { resignMacOSAppForUnsignedUpdate, resolveUnsignedMacOSUpdateFeed } from './unsigned-macos-update.mjs'
+ 
+ /**
+  * Create electron-builder configuration from one release environment.
+@@ -108,7 +109,9 @@ export function createElectronBuilderConfig(
+   if (windowsSigner !== undefined) {
+     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
+   }
+-  const update = unsigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
++  const update = unsigned
++    ? (resolvedPlatform === 'darwin' ? resolveUnsignedMacOSUpdateFeed(env.DSH_DESKTOP_UPDATE_URL) : undefined)
++    : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
+   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
+   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
+@@ -192,7 +195,7 @@ export function createElectronBuilderConfig(
+       // Prepared runtime files retain their signatures; PAK resources are sealed by their enclosing bundle.
+       signIgnore: ['/Contents/Resources/app\\.asar\\.unpacked/dsh(?:/|$)', '/Contents/Resources/runtime/primary-runtime(?:/|$)', '\\.pak$'],
+       notarize: !unsigned && !skipNotarization,
+-      target: unsigned ? ['dmg'] : ['dmg', 'zip'],
++      target: unsigned && update === undefined ? ['dmg'] : ['dmg', 'zip'],
+     },
+     dmg: {
+       format: 'ULMO',
+@@ -234,8 +237,19 @@ export function createElectronBuilderConfig(
+         })
+         await verifyWindowsAsarUnpack(buildPaths.dsh, context.packager.getResourcesDir(context.appOutDir), windowsCode)
+       }
+-      if (context.electronPlatformName !== 'darwin' || unsigned) return
++      if (context.electronPlatformName !== 'darwin') return
+       const appPath = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
++      if (unsigned) {
++        if (update !== undefined) {
++          await verifyMacOSAppUpdateConfig(appPath, resolveMacOSAppUpdateFeed(context.packager.config.publish),
++            context.packager.appInfo.updaterCacheDirName)
++          // An ad-hoc signature pins a cdhash; re-sign the outer app with an identifier-only
++          // requirement so a later Intel build can satisfy Squirrel.Mac's update check.
++          await resignMacOSAppForUnsignedUpdate(appPath, appId,
++            fileURLToPath(new URL('./macos-entitlements.plist', import.meta.url)))
++        }
++        return
++      }
+       if (update !== undefined) {
+         await verifyMacOSAppUpdateConfig(appPath, resolveMacOSAppUpdateFeed(context.packager.config.publish),
+           context.packager.appInfo.updaterCacheDirName)
+diff --git a/apps/desktop/scripts/smoke-runtime.ts b/apps/desktop/scripts/smoke-runtime.ts
+index 175aa3e985..09f85824cc 100644
+--- a/apps/desktop/scripts/smoke-runtime.ts
++++ b/apps/desktop/scripts/smoke-runtime.ts
+@@ -13,6 +13,12 @@ import { createPluginProfile } from '../src/project-manager.ts'
+ import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
+ 
+ const OFFICE_SKILLS = ['office']
++// GitHub-hosted Intel runners are slower than developer Macs. The product default
++// (60 seconds) can expire while LibreOffice initializes its bundled engine on a
++// cold runner; keep the smoke test generous without changing shipped defaults.
++const OFFICE_SMOKE_TIMEOUT_MS = 300_000
++const OFFICE_SMOKE_REQUEST_TIMEOUT_MS = 360_000
++const OFFICE_OPERATIONS_TIMEOUT_MS = 600_000
+ 
+ /**
+  * Require the bundled `office` skill to be listed and loaded with a nonempty body.
+@@ -181,7 +187,14 @@ export function apply(ctx) {
+     manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
+     manifest.dsh.profile.bundles.push(pluginName)
+     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
+-    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
++    writeFileSync(join(profile, 'cordis.patch.yml'), `- id: webserver
++  config:
++    host: 127.0.0.1
++    port: 0
++- id: office-kit
++  config:
++    timeoutMs: ${OFFICE_SMOKE_TIMEOUT_MS}
++`)
+     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
+       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
+     })])
+@@ -208,7 +221,7 @@ export function apply(ctx) {
+     console.log('desktop runtime: packaged Office skills listed and loaded')
+     for (const { extension } of inputs) {
+       const converted = await fetch(new URL(`/desktop-smoke-office/${extension}`, ready.url), {
+-        headers: { cookie }, signal: AbortSignal.timeout(120_000),
++        headers: { cookie }, signal: AbortSignal.timeout(OFFICE_SMOKE_REQUEST_TIMEOUT_MS),
+       })
+       if (!converted.ok) throw new Error(`desktop runtime: ${extension} conversion failed: ${await converted.text()}`)
+       const pdf = Buffer.from(await converted.arrayBuffer())
+@@ -219,7 +232,7 @@ export function apply(ctx) {
+     }
+     for (const { extension } of inputs) {
+       const operations = await fetch(new URL(`/desktop-smoke-office-operations/${extension}`, ready.url), {
+-        headers: { cookie }, signal: AbortSignal.timeout(240_000),
++        headers: { cookie }, signal: AbortSignal.timeout(OFFICE_OPERATIONS_TIMEOUT_MS),
+       })
+       if (!operations.ok) throw new Error(`desktop runtime: ${extension} Office operations failed: ${await operations.text()}`)
+       const result = await operations.json() as { images: string[]; converted: string; recalculated: string | null }
+diff --git a/apps/desktop/scripts/unsigned-macos-update.mjs b/apps/desktop/scripts/unsigned-macos-update.mjs
+new file mode 100644
+index 0000000000..798c2928f9
+--- /dev/null
++++ b/apps/desktop/scripts/unsigned-macos-update.mjs
+@@ -0,0 +1,70 @@
++/** Feed and signature policy for the locally built Intel (unsigned) macOS app. */
++
++import { execFile } from 'node:child_process'
++import { mkdtemp, rm, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { promisify } from 'node:util'
++
++const execute = promisify(execFile)
++
++/**
++ * Resolve the generic STABLE feed for an unsigned build from a GitHub-style URL.
++ * Deliberately accepts only HTTPS and no credentials, query, or fragment.
++ * @param {string | undefined} value - Public update directory, for example a Releases latest download URL.
++ * @returns {{ publicUrl: string, channel: 'stable' } | undefined} Feed, or undefined when updates are disabled.
++ */
++export function resolveUnsignedMacOSUpdateFeed(value) {
++  const raw = value?.trim() ?? ''
++  if (raw === '') return undefined
++  let parsed
++  try {
++    parsed = new URL(raw)
++  }
++  catch {
++    throw new Error('desktop unsigned update: DSH_DESKTOP_UPDATE_URL must be an absolute HTTPS URL')
++  }
++  if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== ''
++    || parsed.search !== '' || parsed.hash !== '') {
++    throw new Error('desktop unsigned update: DSH_DESKTOP_UPDATE_URL must be an HTTPS URL without credentials, query, or fragment')
++  }
++  if (!parsed.pathname.endsWith('/')) parsed.pathname += '/'
++  return { publicUrl: parsed.toString(), channel: 'stable' }
++}
++
++/**
++ * Pin the installed app's designated requirement to its bundle identifier so a later
++ * build signed with the same ad-hoc identity satisfies Squirrel.Mac's update check.
++ * Only the outer app is re-signed; nested Electron helpers keep their existing signatures.
++ * @param {string} appPath - Assembled application bundle.
++ * @param {string} appId - Bundle identifier used by every build of this app.
++ * @param {string} entitlementsPath - Entitlements used by the packaging configuration.
++ * @returns {Promise<void>} Resolves after codesign verifies the new requirement.
++ */
++export async function resignMacOSAppForUnsignedUpdate(appPath, appId, entitlementsPath) {
++  if (appId === '') throw new Error('desktop unsigned update: app id must not be empty')
++  const requirement = `designated => identifier "${appId}"`
++  const directory = await mkdtemp(join(tmpdir(), 'dsh-unsigned-requirement-'))
++  const requirementFile = join(directory, 'requirement.txt')
++  try {
++    await writeFile(requirementFile, `${requirement}\n`, 'utf8')
++    await execute('/usr/bin/codesign', [
++      '--force', '--sign', '-', '--timestamp=none', '--options', 'runtime',
++      '--entitlements', entitlementsPath,
++      '--requirements', requirementFile,
++      appPath,
++    ])
++    await execute('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath])
++    const requirementDisplay = await execute('/usr/bin/codesign', ['--display', '--requirements', '-', appPath])
++    if (!`${requirementDisplay.stdout}\n${requirementDisplay.stderr}`.includes(`identifier "${appId}"`)) {
++      throw new Error(`desktop unsigned update: re-signed app does not carry requirement identifier ${appId}`)
++    }
++    const signatureDisplay = await execute('/usr/bin/codesign', ['--display', '--verbose=4', appPath])
++    if (!/flags=.*runtime/u.test(`${signatureDisplay.stdout}\n${signatureDisplay.stderr}`)) {
++      throw new Error('desktop unsigned update: re-signed app lost its hardened runtime flag')
++    }
++  }
++  finally {
++    await rm(directory, { recursive: true, force: true })
++  }
++}

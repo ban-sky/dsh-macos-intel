@@ -38,6 +38,7 @@ import {
   verifyMacOSAppUpdateConfig,
   writeMacOSAppUpdateConfig,
 } from './macos-app-update-config.mjs'
+import { resignMacOSAppForUnsignedUpdate, resolveUnsignedMacOSUpdateFeed } from './unsigned-macos-update.mjs'
 
 /**
  * Create electron-builder configuration from one release environment.
@@ -108,7 +109,9 @@ export function createElectronBuilderConfig(
   if (windowsSigner !== undefined) {
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
-  const update = unsigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  const update = unsigned
+    ? (resolvedPlatform === 'darwin' ? resolveUnsignedMacOSUpdateFeed(env.DSH_DESKTOP_UPDATE_URL) : undefined)
+    : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
@@ -192,7 +195,7 @@ export function createElectronBuilderConfig(
       // Prepared runtime files retain their signatures; PAK resources are sealed by their enclosing bundle.
       signIgnore: ['/Contents/Resources/app\\.asar\\.unpacked/dsh(?:/|$)', '/Contents/Resources/runtime/primary-runtime(?:/|$)', '\\.pak$'],
       notarize: !unsigned && !skipNotarization,
-      target: unsigned ? ['dmg'] : ['dmg', 'zip'],
+      target: unsigned && update === undefined ? ['dmg'] : ['dmg', 'zip'],
     },
     dmg: {
       format: 'ULMO',
@@ -234,8 +237,19 @@ export function createElectronBuilderConfig(
         })
         await verifyWindowsAsarUnpack(buildPaths.dsh, context.packager.getResourcesDir(context.appOutDir), windowsCode)
       }
-      if (context.electronPlatformName !== 'darwin' || unsigned) return
+      if (context.electronPlatformName !== 'darwin') return
       const appPath = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
+      if (unsigned) {
+        if (update !== undefined) {
+          await verifyMacOSAppUpdateConfig(appPath, resolveMacOSAppUpdateFeed(context.packager.config.publish),
+            context.packager.appInfo.updaterCacheDirName)
+          // An ad-hoc signature pins a cdhash; re-sign the outer app with an identifier-only
+          // requirement so a later Intel build can satisfy Squirrel.Mac's update check.
+          await resignMacOSAppForUnsignedUpdate(appPath, appId,
+            fileURLToPath(new URL('./macos-entitlements.plist', import.meta.url)))
+        }
+        return
+      }
       if (update !== undefined) {
         await verifyMacOSAppUpdateConfig(appPath, resolveMacOSAppUpdateFeed(context.packager.config.publish),
           context.packager.appInfo.updaterCacheDirName)
